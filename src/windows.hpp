@@ -6,6 +6,7 @@
 #include <winioctl.h>
 #include <usbioctl.h>
 #include <winusb.h>
+#include <atomic>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -43,4 +44,19 @@ private:
     bool changed = false;
 };
 
+struct BulkPort {
+    HANDLE file;
+    WINUSB_INTERFACE_HANDLE usb;
+    ncm::Link link;
+    ncm::Limits limits;
+    decltype(&WinUsb_ReadPipe) read;
+    decltype(&WinUsb_WritePipe) write;
+};
+
+struct Stats {
+    std::atomic_uint64_t rx{}, tx{}, invalid{}, dropped{}, blocks{};
+    void show() const;
+};
+
+void forward_frames(const BulkPort& port, HANDLE tap, HANDLE stop, Stats& counters);
 void run_bridge(Session& session, const std::string& tap, HANDLE stop);

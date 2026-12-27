@@ -1,4 +1,4 @@
-#include "windows.hpp"
+#include "operation.hpp"
 
 #include <cfgmgr32.h>
 #include <setupapi.h>
@@ -207,6 +207,47 @@ void Session::activate() {
 Session::~Session() {
     if (changed && !WinUsb_SetCurrentAlternateSetting(data.usb, 0))
         std::cerr << "Could not return data to idle. Reconnect the cable.\n";
+}
+
+namespace {
+class Tap {
+    Operation io;
+    bool connected = false;
+    ULONG control(DWORD code, ULONG value) {
+        io.transfer(file, nullptr, 3000, "TAP control", [&](OVERLAPPED* ov) {
+            return DeviceIoControl(file, code, &value, sizeof(value), &value, sizeof(value), nullptr, ov);
+        });
+        return value;
+    }
+public:
+    Handle file;
+    explicit Tap(const std::string& id)
+        : file(CreateFileA(("\\\\.\\Global\\" + id + ".tap").c_str(),
+                           GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_SYSTEM | FILE_FLAG_OVERLAPPED, nullptr)) {
+        auto mtu = control(CTL_CODE(FILE_DEVICE_UNKNOWN, 3, METHOD_BUFFERED, FILE_ANY_ACCESS), 0);
+        if (mtu != 1500) throw std::runtime_error("Need a dedicated TAP-Windows adapter with MTU 1500");
+    }
+    void media(bool up) {
+        control(CTL_CODE(FILE_DEVICE_UNKNOWN, 6, METHOD_BUFFERED, FILE_ANY_ACCESS), up ? 1 : 0);
+        connected = up;
+    }
+    ~Tap() {
+        if (connected) try { media(false); }
+        catch (...) { std::cerr << "Could not signal TAP link down\n"; }
+    }
+};
+
+} // namespace
+
+void run_bridge(Session& s, const std::string& id, HANDLE stop) {
+    Tap tap(id);
+    Stats counters;
+    s.activate();
+    tap.media(true);
+    std::cout << "Bridge started. Waiting for traffic. Ctrl+C to stop." << std::endl;
+    BulkPort port{s.data.file, s.data.usb, s.link, s.limits, WinUsb_ReadPipe, WinUsb_WritePipe};
+    forward_frames(port, tap.file, stop, counters);
 }
 
 namespace {
