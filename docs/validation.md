@@ -25,6 +25,12 @@ On the Mac, verify Wi-Fi is still the actual uplink. For stronger confirmation, 
 
 ## Performance
 
+For a quick comparison leave the PC on the same USB ports, Wi-Fi network and game server. Use the same transfer in both directions for each version, one version at a time. Compare an idle minute with a minute under load. Keep the old EXE until the new version is working.
+
+- **Download** and **Upload** count Ethernet bytes completed by the bridge in the last reporting interval. The rates include local traffic and protocol headers. They depend on the load you provide.
+- **PC to gateway RTT** measures the local round trip through TAP and USB to the Mac when it is the gateway. A small or stable value here alongside a high game ping calls for separate checks of the Wi-Fi and remote path. An unanswered echo alone cannot diagnose a forwarding failure.
+- **OUT blocks** counts completed USB writes. Compare changes in frames to USB and OUT blocks over the same interval. More frames than blocks indicate aggregation. Small isolated packets can still use one block each.
+
 For a LAN benchmark, start `iperf3 -s -1` on the Mac bound with `-B` to the actual sharing address, or use an existing authorized iperf3 host. The helper performs two tests, so use a server that accepts two runs or restart the one-shot server between them. To run both unattended, start `iperf3 -s -B ADDRESS` and stop it afterward. Keep firewall rules intact. From Windows run
 
 ```powershell

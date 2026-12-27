@@ -4,7 +4,9 @@ Keep the original Windows snapshot and Mac sharing settings until verification i
 
 ## Guided setup
 
-Stop WinMacBridge with **Ctrl+C**. Reconnect the original Mac on the same USB ports and wait for enumeration. Open Terminal in the folder containing the Preview 2 executable. Run the following command and review the two USB IDs before confirming.
+To switch back from Preview 3, stop the new window with **Ctrl+C** and double-click the previous executable. Both versions use the same setup record. Use the removal command below only to undo the device configuration.
+
+Stop WinMacBridge with **Ctrl+C**. Reconnect the original Mac on the same USB ports and wait for enumeration. Open Terminal in the folder containing the guided executable. Run the following command and review the two USB IDs before confirming.
 
 ```powershell
 .\WinMacBridge.exe --undo

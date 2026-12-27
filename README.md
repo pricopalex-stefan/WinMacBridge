@@ -5,7 +5,7 @@
 
 Use a Mac's Wi-Fi connection from a Windows 11 PC over one USB-C data cable. WinMacBridge is an experimental C++20 program that forwards Ethernet frames between Apple's **05AC:1905** USB network function and a dedicated TAP-Windows adapter.
 
-**Preview status** — The Windows executable builds and the forwarding loop passes simulated I/O tests. A physical Mac confirmed USB configuration. Internet access through a real Windows–Mac pair is still unverified. See the [development log](docs/development-log.md) for measurements and remaining work.
+**Preview status** — A physical pair running Preview 2 established a USB link and a DHCP lease, with traffic in both directions. Preview 3 changes the forwarding loop. Its performance on hardware and end-to-end Internet access through the selected Windows route still need verification. See the [development log](docs/development-log.md) for measurements and remaining work.
 
 ```text
 Windows apps ↔ TAP-Windows ↔ WinMacBridge ↔ USB-C ↔ Mac Internet Sharing ↔ Wi-Fi
@@ -13,13 +13,17 @@ Windows apps ↔ TAP-Windows ↔ WinMacBridge ↔ USB-C ↔ Mac Internet Sharing
 
 ## Quick start for Windows 11 x64
 
-**[Download WinMacBridge.exe](https://github.com/pricopalex-stefan/WinMacBridge/releases/download/v0.1.0-preview.2/WinMacBridge.exe)** · [Release notes and checksum](https://github.com/pricopalex-stefan/WinMacBridge/releases/tag/v0.1.0-preview.2)
+**[Download WinMacBridge.exe](https://github.com/pricopalex-stefan/WinMacBridge/releases/download/v0.1.0-preview.3/WinMacBridge.exe)** · [Release notes and checksum](https://github.com/pricopalex-stefan/WinMacBridge/releases/tag/v0.1.0-preview.3)
+
+**Upgrading from Preview 2?** Download the new EXE while the old copy is running. Stop the old copy with **Ctrl+C** and double-click the new file. Use the same USB ports. The app reuses your setup. Keep the [previous release](https://github.com/pricopalex-stefan/WinMacBridge/releases/tag/v0.1.0-preview.2) for comparison.
+
+**First use**
 
 1. Connect the Mac with a USB-C data cable. On the Mac, [share Wi-Fi to the USB Ethernet port](docs/setup.md#4-share-wi-fi-on-the-mac).
 2. On the PC, double-click **WinMacBridge.exe**. Review the administrator and driver prompts. Approve only if you want to bind Microsoft WinUSB to the two public USB interfaces and install a dedicated signed TAP-Windows adapter.
 3. Leave the window open. Reconnect to the same ports if prompted. Press **Ctrl+C** to stop. Double-click the same file to reconnect later.
 
-No PowerShell, Device Manager or adapter GUID is needed for guided setup. The status line reports DHCP and Windows route selection. Actual Internet access still needs a live test.
+No PowerShell, Device Manager or adapter GUID is needed for guided setup. Every five seconds the window shows download and upload rates in Mbps and Windows route selection. It also checks the round trip from the PC to the local gateway when available. See [measurements](docs/validation.md#performance) to compare USB latency with game ping.
 
 **PC offline?** Place the [official OpenVPN driver ZIP](https://github.com/OpenVPN/tap-windows6/releases/download/9.27.0/dist.win10.zip) beside the EXE as `dist.win10.zip`. Leave it zipped. Otherwise the app fetches the same package on first setup.
 
