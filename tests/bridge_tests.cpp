@@ -1,6 +1,7 @@
 #include "windows.hpp"
 
 #include <algorithm>
+#include <array>
 #include <future>
 #include <iostream>
 
@@ -81,6 +82,68 @@ void exercise(bool disconnect) {
         try { pump.get(); } catch (const std::system_error&) { failed = true; }
         check(failed == disconnect);
         check(stats.rx == 128 && stats.tx == 128 && stats.invalid == 1 && stats.dropped == 1);
+        check(stats.rx_bytes == 64 * (1514 + 64) && stats.tx_bytes == 64 * (482 + 42));
+    } catch (...) {
+        SetEvent(stop);
+        throw;
+    }
+}
+
+// Preload both sides before starting the workers. This makes the first
+// upload batch deterministic without introducing a delay in the bridge.
+void burst(unsigned device_limit) {
+    const auto name = "\\\\.\\pipe\\WinMacBridge-burst-" + std::to_string(GetCurrentProcessId());
+    Channel bulk(name + "-bulk"), tap(name + "-tap");
+    Handle stop(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+    Link link{};
+    link.in = 0x85;
+    link.out = 4;
+    link.in_packet = link.out_packet = 512;
+    Limits p{32764,32764,4,0,4,false,false,device_limit};
+    const BulkPort usb{bulk.server, bulk.server, link, p, read_bulk, write_bulk};
+    Stats stats;
+    std::array<Buffer, max_batch> input;
+    std::array<View, max_batch> views;
+    for (unsigned i = 0; i < max_batch; ++i) {
+        input[i].assign(1514, Byte(i + 1));
+        views[i] = input[i];
+    }
+    Buffer block;
+    auto incoming = p;
+    incoming.out_datagrams = 0;
+    check(encode_batch(block, views, incoming, 512, 0) == max_batch);
+    auto feed = [&] {
+        for (auto v : views) tap.send(v);
+        bulk.send(block);
+    };
+    feed();
+    auto pump = std::async(std::launch::async, [&]{ forward_frames(usb, tap.server, stop, stats); });
+    try {
+        unsigned sequence = 0;
+        constexpr unsigned rounds = 128;
+        for (unsigned round = 0; round < rounds; ++round) {
+            if (round) feed();
+            for (auto& expected : input) check(tap.read() == expected);
+            unsigned index = 0;
+            while (index < input.size()) {
+                auto result = bulk.read();
+                auto frames = decode(result, p.tx);
+                check((result[6] | (unsigned(result[7]) << 8)) == sequence++);
+                check(frames.size() <= device_limit);
+                for (auto v : frames) {
+                    check(index < input.size() && std::ranges::equal(v, input[index]));
+                    ++index;
+                }
+            }
+            if (!round) check(sequence == (max_batch + device_limit - 1) / device_limit);
+        }
+        SetEvent(stop);
+        pump.get();
+        const unsigned total = rounds * max_batch;
+        check(stats.tx == total && stats.rx == total && stats.out_blocks == sequence);
+        check(stats.rx_bytes == total * 1514 && stats.tx_bytes == total * 1514);
+        std::cout << total << " frames per direction, OUT limit " << device_limit
+                  << ", USB writes " << sequence << '\n';
     } catch (...) {
         SetEvent(stop);
         throw;
@@ -91,6 +154,9 @@ void exercise(bool disconnect) {
 int main() try {
     exercise(true);
     exercise(false);
+    burst(1);
+    burst(3);
+    burst(max_batch);
     std::cout << "Bidirectional forwarding, rejection, disconnect and restart passed\n";
     return 0;
 } catch (const std::exception& e) {

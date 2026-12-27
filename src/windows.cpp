@@ -175,7 +175,8 @@ Session::Session(const std::wstring& ctl, const std::wstring& bulk) : control(ct
     encode(check, Buffer(max_frame), limits, link.out_packet, 0);
     std::cout << "NTB16 IN " << limits.rx << ", OUT " << limits.tx << ", divisor "
               << limits.divisor << ", remainder " << limits.remainder
-              << ", alignment " << limits.alignment << '\n';
+              << ", alignment " << limits.alignment << ", OUT frames per block up to "
+              << (limits.out_datagrams ? std::min(max_batch, limits.out_datagrams) : max_batch) << '\n';
 }
 
 void Session::activate() {
@@ -203,6 +204,14 @@ void Session::activate() {
     UCHAR ignore_short = FALSE;
     require(WinUsb_SetPipePolicy(data.usb, link.in, IGNORE_SHORT_PACKETS,
                                 sizeof(ignore_short), &ignore_short), "USB short packet policy");
+    // RAW_IO permits concurrent host-controller reads. Only request it
+    // for a packet-aligned buffer within the endpoint's transfer limit.
+    ULONG maximum{}, length = sizeof(maximum);
+    UCHAR enable = TRUE;
+    const unsigned size = (limits.rx + link.in_packet - 1) / link.in_packet * link.in_packet;
+    const bool direct = WinUsb_GetPipePolicy(data.usb, link.in, MAXIMUM_TRANSFER_SIZE, &length, &maximum)
+        && size <= maximum && WinUsb_SetPipePolicy(data.usb, link.in, RAW_IO, sizeof(enable), &enable);
+    std::cout << "USB IN reads: " << (direct ? "direct" : "standard") << '\n';
 }
 
 Session::~Session() {

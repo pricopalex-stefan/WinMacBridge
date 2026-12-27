@@ -55,8 +55,12 @@ struct BulkPort {
 
 struct Stats {
     std::atomic_uint64_t rx{}, tx{}, invalid{}, dropped{}, blocks{};
+    std::atomic_uint64_t rx_bytes{}, tx_bytes{}, out_blocks{};
     std::string adapter;
-    void show() const;
+    void show(bool live = true);
+private:
+    ULONGLONG last_tick = GetTickCount64();
+    std::uint64_t last_rx{}, last_tx{};
 };
 
 void forward_frames(const BulkPort& port, HANDLE tap, HANDLE stop, Stats& counters);
