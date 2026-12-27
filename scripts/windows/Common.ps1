@@ -42,8 +42,8 @@ function Get-LinkStats([double[]]$Samples, [int]$Sent) {
         Sent = $Sent
         Received = $Samples.Count
         LossPct = [Math]::Round(100 * ($Sent - $Samples.Count) / $Sent, 2)
-        MeanMs = if ($Samples.Count) { [Math]::Round(($Samples | Measure-Object -Average).Average, 2) }
-        MaxMs = if ($Samples.Count) { ($Samples | Measure-Object -Maximum).Maximum }
-        MeanAbsoluteRttChangeMs = if ($Samples.Count -gt 1) { [Math]::Round($delta / ($Samples.Count - 1), 2) }
+        MeanMs = $(if ($Samples.Count) { [Math]::Round(($Samples | Measure-Object -Average).Average, 2) })
+        MaxMs = $(if ($Samples.Count) { ($Samples | Measure-Object -Maximum).Maximum })
+        MeanAbsoluteRttChangeMs = $(if ($Samples.Count -gt 1) { [Math]::Round($delta / ($Samples.Count - 1), 2) })
     }
 }
