@@ -20,9 +20,7 @@ jobs:
       - name: Verify the official TAP download and signature without installing
         run: build/Release/WinMacBridge.exe --verify-tap
       - name: Check Windows inbox driver discovery
-        run: |
-          Get-Content "$env:windir\INF\winusb.inf" | Select-String 'MS_COMP_WINUSB|Generic.Section|Manufacturer|Provider|DeviceDesc|ClassGuid|ExcludeFromSelect'
-          build/Release/WinMacBridge.exe --check-setup
+        run: build/Release/WinMacBridge.exe --check-setup
       - run: build/Release/ncm_bench.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

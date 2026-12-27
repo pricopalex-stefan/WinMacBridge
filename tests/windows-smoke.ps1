@@ -13,4 +13,10 @@ foreach ($option in @('--inspect', '--probe', '--run', '--connect')) {
     if ($LASTEXITCODE -ne 1) { throw "Unexpected result for $option on an isolated runner." }
 }
 Write-Host 'Read-only snapshot and missing-hardware exits verified.'
+$localExe = Join-Path $dir 'WinMacBridge.exe'
+Copy-Item -LiteralPath $exe -Destination $localExe
+Set-Content -LiteralPath (Join-Path $dir 'dist.win10.zip') -Value 'invalid package' -Encoding Ascii
+& $localExe --verify-tap
+if ($LASTEXITCODE -ne 1) { throw 'Expected a corrupt offline driver package to be rejected.' }
+Write-Host 'Rejected a corrupt local TAP ZIP before extraction.'
 exit 0

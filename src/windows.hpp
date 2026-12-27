@@ -55,8 +55,9 @@ struct BulkPort {
 
 struct Stats {
     std::atomic_uint64_t rx{}, tx{}, invalid{}, dropped{}, blocks{};
+    std::string adapter;
     void show() const;
 };
 
 void forward_frames(const BulkPort& port, HANDLE tap, HANDLE stop, Stats& counters);
-void run_bridge(Session& session, const std::string& tap, HANDLE stop);
+void run_bridge(Session& session, const std::string& tap, HANDLE stop, bool& started);

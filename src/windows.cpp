@@ -241,11 +241,13 @@ public:
 
 } // namespace
 
-void run_bridge(Session& s, const std::string& id, HANDLE stop) {
+void run_bridge(Session& s, const std::string& id, HANDLE stop, bool& started) {
     Tap tap(id);
     Stats counters;
+    counters.adapter = id;
     s.activate();
     tap.media(true);
+    started = true;
     std::cout << "Bridge started. Waiting for traffic. Ctrl+C to stop." << std::endl;
     BulkPort port{s.data.file, s.data.usb, s.link, s.limits, WinUsb_ReadPipe, WinUsb_WritePipe};
     forward_frames(port, tap.file, stop, counters);
@@ -277,6 +279,12 @@ int main(int argc, char** argv) try {
     }
     if (cmd == "--admin-setup" || cmd == "--admin-undo") {
         const bool remove = cmd == "--admin-undo";
+        Handle lock(CreateMutexW(nullptr, FALSE, L"Global\\WinMacBridge-1867A0D2-Setup"));
+        if (GetLastError() == ERROR_ALREADY_EXISTS) throw std::runtime_error("Setup already running");
+        Handle guard(remove ? CreateEventW(nullptr, TRUE, FALSE, stop_name)
+                            : CreateEventW(nullptr, TRUE, FALSE, nullptr));
+        if (remove && GetLastError() == ERROR_ALREADY_EXISTS)
+            throw std::runtime_error("Stop WinMacBridge before restoring drivers.");
         if (!remove) inspect(find_config(true), &std::cout);
         easy::configure(remove);
         return 0;
@@ -329,10 +337,11 @@ int main(int argc, char** argv) try {
     bool started = false;
     while (WaitForSingleObject(stop, 0) == WAIT_TIMEOUT) {
         try {
+            if (automatic && started && !easy::ready())
+                throw std::runtime_error("Waiting for the original USB connection");
             auto [ctl, data] = pair_paths();
             Session session(ctl, data);
-            started = true;
-            run_bridge(session, tap, stop);
+            run_bridge(session, tap, stop, started);
             break;
         } catch (const std::exception& e) {
             if (!retry && !(automatic && started)) throw;

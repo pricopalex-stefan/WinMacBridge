@@ -123,11 +123,15 @@ void download(const fs::path& target) {
     }
 }
 
-void extract(const fs::path& folder) {
+fs::path system_directory() {
     wchar_t system[MAX_PATH]{};
     UINT n = GetSystemDirectoryW(system, MAX_PATH);
     if (!n || n >= MAX_PATH) throw std::runtime_error("Windows system directory unavailable");
-    const auto tar = fs::path(system) / L"tar.exe";
+    return system;
+}
+
+void extract(const fs::path& folder) {
+    const auto tar = system_directory() / L"tar.exe";
     std::wstring args = L"tar.exe -xf tap.zip dist.win10/amd64/OemVista.inf "
                         L"dist.win10/amd64/tap0901.cat dist.win10/amd64/tap0901.sys";
     STARTUPINFOW startup{};
@@ -171,6 +175,14 @@ std::wstring prepare_tap_package(bool stage) {
     verify_catalog(dir / L"tap0901.cat");
     std::cout << "TAP package hashes and Windows catalog trust verified.\n";
     if (!stage) return {};
+    // TAP instances share a kernel service. Never replace a different binary.
+    const auto current = system_directory() / L"drivers" / L"tap0901.sys";
+    if (fs::exists(current)) {
+        try { verify_hash(current, sys_hash); }
+        catch (const std::exception&) {
+            throw std::runtime_error("An existing TAP driver differs. Leaving it unchanged. Use manual setup.");
+        }
+    }
     wchar_t installed[MAX_PATH]{};
     require(SetupCopyOEMInfW(inf.c_str(), nullptr, SPOST_PATH, 0, installed, MAX_PATH, nullptr, nullptr),
             "Stage signed TAP driver");

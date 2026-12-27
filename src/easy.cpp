@@ -145,8 +145,6 @@ SP_DRVINFO_DATA_W select_driver(HDEVINFO set, SP_DEVINFO_DATA* dev, const wstrin
         auto detail = reinterpret_cast<SP_DRVINFO_DETAIL_DATA_W*>(buffer.data());
         detail->cbSize = sizeof(*detail);
         require(SetupDiGetDriverInfoDetailW(set, dev, &driver, detail, bytes, nullptr), "Check driver model");
-        std::wcout << L"Driver candidate " << detail->InfFileName << L" / " << driver.ProviderName
-                   << L" / " << detail->HardwareID << L" / " << detail->SectionName << std::endl;
         if (upper(detail->InfFileName) != upper(inf)) continue;
         if (!dev && (upper(detail->SectionName) != L"WINUSB" ||
                      upper(detail->HardwareID) != L"USB\\MS_COMP_WINUSB" ||
@@ -183,7 +181,13 @@ bool registered(HKEY key) {
 bool child_registered(const Child& child) {
     auto set = list(SetupDiCreateDeviceInfoList(nullptr, nullptr));
     auto d = open_node(set.get(), child.id);
-    auto key = device_key(set.get(), d, DIREG_DEV);
+    auto raw = SetupDiOpenDevRegKey(set.get(), &d, DICS_FLAG_GLOBAL, 0, DIREG_DEV, KEY_QUERY_VALUE);
+    if (raw == INVALID_HANDLE_VALUE) {
+        const auto error = GetLastError();
+        if (error == ERROR_KEY_DOES_NOT_EXIST || error == ERROR_FILE_NOT_FOUND) return false;
+        throw std::system_error(int(error), std::system_category(), "Check USB registration");
+    }
+    Key key(raw, RegCloseKey);
     return registered(key.get());
 }
 
@@ -301,18 +305,22 @@ bool ready() {
     const auto pair = connected();
     auto key = state(false);
     if (!key) return false;
-    if (value(key.get(), L"ControlId") != pair[0].id || value(key.get(), L"DataId") != pair[1].id)
+    if (value(key.get(), L"ParentId") != pair[0].parent ||
+        value(key.get(), L"ControlId") != pair[0].id || value(key.get(), L"DataId") != pair[1].id)
         throw std::runtime_error("Use the original USB ports. Another setup is already recorded.");
-    return pair[0].service == L"WINUSB" && pair[1].service == L"WINUSB" && !dedicated_tap().empty();
+    return pair[0].service == L"WINUSB" && pair[1].service == L"WINUSB" &&
+        child_registered(pair[0]) && child_registered(pair[1]) && !dedicated_tap().empty();
 }
 
 void configure(bool undo) {
     auto pair = connected();
     auto old = state(false);
     if (undo && !old) throw std::runtime_error("No automatic setup to undo.");
-    if (old && (value(old.get(), L"ControlId") != pair[0].id || value(old.get(), L"DataId") != pair[1].id))
+    if (old && (value(old.get(), L"ParentId") != pair[0].parent ||
+        value(old.get(), L"ControlId") != pair[0].id || value(old.get(), L"DataId") != pair[1].id))
         throw std::runtime_error("Reconnect the original Mac on the same USB ports.");
     if (!undo) check_inbox_driver();
+    if (old) tap_id(old.get());
 
     constexpr const wchar_t* labels[]{L"Control", L"Data"};
     wstring original[2];
@@ -320,7 +328,10 @@ void configure(bool undo) {
         auto& c = pair[i];
         original[i] = old ? value(old.get(), labels[i]) :
             (c.service.empty() ? L"UNBOUND" : c.service);
-        if (c.service == L"WINUSB" && child_registered(c) && !old) original[i] = L"REGISTERED";
+        if (child_registered(c) && !old) {
+            if (c.service != L"WINUSB") throw std::runtime_error("Pre-existing USB registration. Setup stopped.");
+            original[i] = L"REGISTERED";
+        }
         if (original[i].empty()) throw std::runtime_error("Setup snapshot incomplete. Check saved state.");
     }
     const wstring prompt = undo
@@ -335,11 +346,10 @@ void configure(bool undo) {
                     L"WinMacBridge | Confirm changes", MB_YESNO | MB_ICONQUESTION |
                     MB_DEFBUTTON2 | MB_SETFOREGROUND) != IDYES)
         throw std::runtime_error("Cancelled. No changes made.");
-    auto current = connected();
-    for (int i = 0; i < 2; ++i)
-        if (current[i].id != pair[i].id || current[i].service != pair[i].service ||
-            current[i].parent != pair[i].parent || current[i].inf != pair[i].inf)
-            throw std::runtime_error("Device changed during confirmation.");
+    auto check_pair = [&]() {
+        if (connected() != pair) throw std::runtime_error("USB device changed during setup. Reopen WinMacBridge.");
+    };
+    check_pair();
     if (undo) {
         restore_child(pair[1], original[1]);
         restore_child(pair[0], original[0]);
@@ -357,6 +367,7 @@ void configure(bool undo) {
     bool create = value(old.get(), L"TapId").empty();
     wstring inf;
     if (create) inf = prepare_tap_package(true);
+    check_pair();
     auto record = state(true);
     if (!old) {
         save(record.get(), L"ControlId", pair[0].id);

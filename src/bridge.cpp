@@ -1,3 +1,5 @@
+#include <winsock2.h>
+#include <iphlpapi.h>
 #include "operation.hpp"
 
 #include <atomic>
@@ -8,6 +10,32 @@
 using namespace ncm;
 
 namespace {
+// Read the routing table only. A route by itself cannot establish Internet access.
+const char* route_status(const std::string& adapter) {
+    ULONG size = 16384;
+    Buffer info(size);
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        auto list = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(info.data());
+        ULONG error = GetAdaptersAddresses(AF_INET, GAA_FLAG_INCLUDE_GATEWAYS, nullptr, list, &size);
+        if (error == ERROR_BUFFER_OVERFLOW) {
+            info.resize(size);
+            continue;
+        }
+        if (error) break;
+        for (auto item = list; item; item = item->Next) {
+            if (!item->AdapterName || _stricmp(adapter.c_str(), item->AdapterName)) continue;
+            if (!item->FirstUnicastAddress || !item->FirstGatewayAddress)
+                return "Waiting for a DHCP address and gateway from the Mac.";
+            DWORD index{};
+            if (GetBestInterface(0x01010101, &index) != NO_ERROR) return "No IPv4 route yet.";
+            return index == item->IfIndex ? "Windows selected USB for the IPv4 route to 1.1.1.1."
+                                          : "USB has a gateway. Windows prefers another route to 1.1.1.1.";
+        }
+        break;
+    }
+    return "Waiting for the USB network adapter.";
+}
+
 void receive(const BulkPort& s, HANDLE tap, HANDLE halt, Stats& counters) {
     Operation io;
     const unsigned packet = s.link.in_packet;
@@ -55,6 +83,7 @@ void transmit(const BulkPort& s, HANDLE tap, HANDLE halt, Stats& counters) {
 } // namespace
 
 void Stats::show() const {
+    if (!adapter.empty()) std::cout << route_status(adapter) << '\n';
     std::cout << "USB IN blocks=" << blocks.load() << " frames to TAP=" << rx.load()
               << " frames to USB=" << tx.load() << " invalid NTBs=" << invalid.load()
               << " dropped TAP frames=" << dropped.load() << std::endl;

@@ -9,6 +9,7 @@ namespace easy {
 struct Child {
     std::wstring id, parent, service, inf;
     unsigned problem{};
+    bool operator==(const Child&) const = default;
 };
 
 inline int public_index(const std::wstring& id) {
