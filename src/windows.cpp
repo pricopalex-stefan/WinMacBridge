@@ -1,4 +1,5 @@
 #include "operation.hpp"
+#include "easy.hpp"
 
 #include <cfgmgr32.h>
 #include <setupapi.h>
@@ -261,9 +262,28 @@ BOOL WINAPI on_ctrl(DWORD signal) {
 }
 
 int main(int argc, char** argv) try {
-    const std::string cmd = argc > 1 ? argv[1] : "--help";
+    const std::string cmd = argc > 1 ? argv[1] : "--connect";
     if (cmd == "--help") {
-        std::cout << "WinMacBridge --inspect | --probe | --run {tap-guid} [--retry] | --stop\n";
+        std::cout << "WinMacBridge [--connect | --undo | --inspect | --probe | --run {tap-guid} [--retry] | --stop]\n";
+        return 0;
+    }
+    if (cmd == "--check-setup") {
+        easy::check_inbox_driver();
+        return 0;
+    }
+    if (cmd == "--verify-tap") {
+        easy::prepare_tap_package(false);
+        return 0;
+    }
+    if (cmd == "--admin-setup" || cmd == "--admin-undo") {
+        const bool remove = cmd == "--admin-undo";
+        if (!remove) inspect(find_config(true), &std::cout);
+        easy::configure(remove);
+        return 0;
+    }
+    if (cmd == "--undo") {
+        easy::elevate(true);
+        std::cout << "Setup removed. Reconnect the cable to refresh the original bindings.\n";
         return 0;
     }
     if (cmd == "--inspect") {
@@ -280,22 +300,42 @@ int main(int argc, char** argv) try {
         Session session(ctl, data);
         return 0;
     }
+    const bool automatic = cmd == "--connect" && argc <= 2;
     const bool retry = argc == 4 && std::string(argv[3]) == "--retry";
-    if (cmd != "--run" || (argc != 3 && !retry) ||
-        !std::regex_match(argv[2], std::regex(R"(\{[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\})")))
+    if (!automatic && (cmd != "--run" || (argc != 3 && !retry) ||
+        !std::regex_match(argv[2], std::regex(R"(\{[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\})"))))
         throw std::runtime_error("Invalid arguments. See --help.");
     Handle stop(CreateEventW(nullptr, TRUE, FALSE, stop_name));
     if (GetLastError() == ERROR_ALREADY_EXISTS) throw std::runtime_error("Bridge already running");
+    std::string tap;
+    if (automatic) {
+        SetConsoleTitleW(L"WinMacBridge | USB Ethernet");
+        std::cout << "WinMacBridge   /   Windows x64 preview\n\nChecking your Mac's USB connection...\n" << std::flush;
+        if (!easy::ready()) {
+            std::cout << "First setup needs administrator access. Review the driver choices before approving.\n" << std::flush;
+            easy::elevate(false);
+            std::cout << "Waiting for Windows to start the USB interfaces...\n" << std::flush;
+            for (int attempt = 0; attempt < 60; ++attempt) {
+                try { pair_paths(); break; } catch (const std::exception&) {}
+                if (attempt == 9) std::cout << "Unplug and reconnect the cable to the same ports now.\n" << std::flush;
+                Sleep(1000);
+            }
+        }
+        tap = easy::dedicated_tap();
+        if (tap.empty()) throw std::runtime_error("No dedicated TAP. Reopen WinMacBridge to finish setup.");
+    } else tap = argv[2];
     shutdown_event = stop;
     require(SetConsoleCtrlHandler(on_ctrl, TRUE), "Console handler");
+    bool started = false;
     while (WaitForSingleObject(stop, 0) == WAIT_TIMEOUT) {
         try {
             auto [ctl, data] = pair_paths();
             Session session(ctl, data);
-            run_bridge(session, argv[2], stop);
+            started = true;
+            run_bridge(session, tap, stop);
             break;
         } catch (const std::exception& e) {
-            if (!retry) throw;
+            if (!retry && !(automatic && started)) throw;
             std::cerr << e.what() << ". Retrying in 3 seconds.\n";
             WaitForSingleObject(stop, 3000);
         }
@@ -304,5 +344,8 @@ int main(int argc, char** argv) try {
     return 0;
 } catch (const std::exception& e) {
     std::cerr << "WinMacBridge: " << e.what() << '\n';
+    if (argc == 1 || std::string(argv[1]).starts_with("--admin-"))
+        MessageBoxA(nullptr, e.what(), "WinMacBridge | Setup or connection stopped",
+                    MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
     return 1;
 }
