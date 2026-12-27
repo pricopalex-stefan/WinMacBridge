@@ -20,6 +20,7 @@ constexpr wchar_t state_path[] = L"SOFTWARE\\WinMacBridge\\Setup";
 constexpr wchar_t registration[] = L"{1867A0D2-F9B0-490A-B838-A5259C03C73E}\0";
 constexpr wchar_t tap_hardware[] = L"root\\tap0901\0";
 constexpr GUID network_class{0x4d36e972,0xe325,0x11ce,{0xbf,0xc1,0x08,0x00,0x2b,0xe1,0x03,0x18}};
+constexpr GUID usb_device_class{0x88bae032,0x5a81,0x49f0,{0xbc,0x3d,0xa4,0xff,0x13,0x82,0x16,0xd6}};
 using DeviceSet = std::unique_ptr<void, decltype(&SetupDiDestroyDeviceInfoList)>;
 using Key = std::unique_ptr<std::remove_pointer_t<HKEY>, decltype(&RegCloseKey)>;
 
@@ -129,6 +130,7 @@ SP_DRVINFO_DATA_W select_driver(HDEVINFO set, SP_DEVINFO_DATA* dev, const wstrin
     params.cbSize = sizeof(params);
     require(SetupDiGetDeviceInstallParamsW(set, dev, &params), "Read driver selection options");
     params.Flags |= DI_ENUMSINGLEINF;
+    params.FlagsEx |= DI_FLAGSEX_ALLOWEXCLUDEDDRVS;
     if (inf.size() >= MAX_PATH) throw std::runtime_error("Driver path is too long");
     std::copy_n(inf.c_str(), inf.size()+1, params.DriverPath);
     require(SetupDiSetDeviceInstallParamsW(set, dev, &params), "Select system INF");
@@ -144,6 +146,8 @@ SP_DRVINFO_DATA_W select_driver(HDEVINFO set, SP_DEVINFO_DATA* dev, const wstrin
         auto detail = reinterpret_cast<SP_DRVINFO_DETAIL_DATA_W*>(buffer.data());
         detail->cbSize = sizeof(*detail);
         require(SetupDiGetDriverInfoDetailW(set, dev, &driver, detail, bytes, nullptr), "Check driver model");
+        std::wcout << L"Driver candidate " << detail->InfFileName << L" / " << driver.ProviderName
+                   << L" / " << detail->HardwareID << L" / " << detail->SectionName << std::endl;
         if (upper(detail->InfFileName) != upper(inf)) continue;
         if (!dev && (upper(detail->HardwareID) != L"USB\\MS_COMP_WINUSB" ||
                      upper(driver.ProviderName) != L"MICROSOFT")) continue;
@@ -269,7 +273,7 @@ wstring tap_id(HKEY record) {
 } // namespace
 
 void check_inbox_driver() {
-    auto set = list(SetupDiCreateDeviceInfoList(nullptr, nullptr));
+    auto set = list(SetupDiCreateDeviceInfoList(&usb_device_class, nullptr));
     select_driver(set.get(), nullptr, windows_inf(L"winusb.inf"));
     std::cout << "Found Microsoft WinUSB in the local Windows driver list.\n";
 }
@@ -278,7 +282,9 @@ std::string dedicated_tap() {
     auto key = state(false);
     if (!key) return {};
     auto guid = tap_id(key.get());
-    return {guid.begin(), guid.end()};
+    std::string ascii;
+    for (wchar_t c : guid) ascii.push_back(static_cast<char>(c));
+    return ascii;
 }
 
 bool ready() {
