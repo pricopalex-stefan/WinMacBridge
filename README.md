@@ -11,30 +11,124 @@ Use a Mac's Wi-Fi connection from a Windows 11 PC over one USB-C data cable. Win
 Windows apps ↔ TAP-Windows ↔ WinMacBridge ↔ USB-C ↔ Mac Internet Sharing ↔ Wi-Fi
 ```
 
-## Start with diagnostics
+## Windows setup commands
 
-1. Download the [Windows x64 preview](https://github.com/pricopalex-stefan/WinMacBridge/releases) or build from source. Verify the archive checksum before extracting it. The preview is an unsigned user-mode executable with scripts. It contains no drivers or certificates.
-2. Connect the cable. In PowerShell from the extracted directory, run `.\scripts\windows\Diagnose.ps1`. The script saves a private snapshot and inspects the USB configuration through the hub.
-3. On the Mac, run `./scripts/macos/diagnose.sh` and `./scripts/macos/sharing.sh`. The scripts distinguish the public USB Ethernet port from private Apple interfaces.
-4. Follow the [setup guide](docs/setup.md) before changing any bindings or sharing settings. The bridge needs **Microsoft WinUSB on MI_00 and MI_01**, a dedicated signed TAP-Windows adapter using DHCP and MTU 1500, and Internet Sharing from Wi-Fi to the public USB Ethernet port.
+Connect the Mac directly to the Windows 11 x64 PC with a USB-C data cable. Run **one block at a time**. Stop on any error. The first two steps leave drivers and network settings unchanged.
 
-Keep the composite parent, private interfaces, other network adapters and security features intact. WinUSB installation depends on the choices Windows offers for the two children. macOS must expose a compatible sharing destination.
+### 1. Download and verify the preview
 
-## Run after setup
+Open a regular PowerShell window. This downloads [v0.1.0-preview.1](https://github.com/pricopalex-stefan/WinMacBridge/releases/tag/v0.1.0-preview.1), checks its SHA-256 and extracts it to `%USERPROFILE%\WinMacBridge`. The ZIP contains an unsigned user-mode executable, scripts and docs. It includes no drivers or certificates.
 
 ```powershell
-$tap = [guid](Read-Host 'Dedicated TAP interface GUID')
-.\scripts\windows\Start-Bridge.ps1 -TapGuid $tap
+& {
+    $ErrorActionPreference = 'Stop'
+    $root = Join-Path $env:USERPROFILE 'WinMacBridge'
+    if (Test-Path -LiteralPath $root) { throw "Folder already exists: $root" }
+
+    $url = 'https://github.com/pricopalex-stefan/WinMacBridge/releases/download/v0.1.0-preview.1/WinMacBridge-0.1.0-preview.1-windows-x64.zip'
+    $zip = Join-Path $env:TEMP 'WinMacBridge-0.1.0-preview.1-windows-x64.zip'
+    $expected = 'b7e393579eb07970704caa455445481567a730b17e50abf34b1e899c08014825'
+    Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
+    if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
+        throw 'SHA-256 mismatch. Do not use this download.'
+    }
+    Expand-Archive -LiteralPath $zip -DestinationPath $root
+    Write-Host "Extracted to $root"
+}
 ```
 
-Stop with Ctrl+C or `.\scripts\windows\Stop-Bridge.ps1`. Use `-Retry` on the start command to reopen after a transfer failure. Test from another PowerShell window using the same GUID.
+If you already extracted this verified preview to that folder, continue with step 2. For a source build, use the [setup guide](docs/setup.md) from the repository root.
+
+### 2. Inspect the USB device and save a rollback snapshot
+
+Use **PowerShell as Administrator** under the same Windows account for the hub inspection and registration steps. Review the [scripts](scripts/windows) first.
 
 ```powershell
-$tap = [guid](Read-Host 'Dedicated TAP interface GUID')
-.\scripts\windows\Test-Link.ps1 -TapGuid $tap
+Set-Location -LiteralPath "$env:USERPROFILE\WinMacBridge" -ErrorAction Stop
+.\scripts\windows\Diagnose.ps1
+Get-PnpDevice -PresentOnly |
+    Where-Object InstanceId -Like 'USB\VID_05AC&PID_1905*' |
+    Format-List Status, Class, FriendlyName, InstanceId
+Get-NetAdapter |
+    Format-Table Name, InterfaceDescription, InterfaceGuid, Status -AutoSize
 ```
 
-The test checks the selected route, ARP, gateway, UDP DNS, ICMP and a source-bound HTTPS request. It stops if Windows selects another adapter. Gaming latency and throughput depend on the complete path.
+Save the **Private rollback snapshot** folder printed by the script. It contains `before.json` and `usb.txt`. Keep both private. `Diagnose.ps1` runs `WinMacBridge.exe --inspect` for you.
+
+**Check before proceeding.** Look for one `05AC:1905` composite device, `MI_00` for NCM control and `MI_01` for data with bulk IN and OUT endpoints. If inspection fails or the pair differs, [troubleshoot](docs/troubleshooting.md) before changing any driver.
+
+### 3. Bind and register WinUSB
+
+Open Device Manager from the administrator window.
+
+```powershell
+Start-Process devmgmt.msc
+```
+
+Follow the [driver selection instructions](docs/setup.md#2-prepare-the-windows-pair) to select **Microsoft WinUSB Device** for **MI_00 and MI_01 only**. Leave the composite parent, MI_02 and MI_03 untouched. If Windows does not offer that driver, stop. Keep driver signature enforcement and Secure Boot enabled.
+
+After binding both children, paste the **original snapshot folder** from step 2 at the prompt. Preview the two registry keys.
+
+```powershell
+Set-Location -LiteralPath "$env:USERPROFILE\WinMacBridge" -ErrorAction Stop
+$before = Join-Path (Read-Host 'Original snapshot folder') 'before.json'
+.\scripts\windows\Register-WinUSB.ps1 -Snapshot $before
+```
+
+If the preview lists only the expected pair, run this in the **same window** and confirm the change.
+
+```powershell
+.\scripts\windows\Register-WinUSB.ps1 -Snapshot $before -Apply
+```
+
+Unplug and reconnect the cable to the **same ports**. Check negotiation and list the available TAP adapters.
+
+```powershell
+.\build\Release\WinMacBridge.exe --probe
+Get-NetAdapter | Where-Object InterfaceDescription -Match 'TAP-Windows' |
+    Format-List Name, InterfaceGuid, Status
+```
+
+The probe must print NTB16 limits. Copy the GUID of a dedicated, disconnected, signed TAP-Windows adapter with DHCP enabled and MTU 1500. If none appears, follow [TAP setup](docs/setup.md#3-prepare-one-dedicated-tap-adapter). Avoid using an adapter assigned to a VPN.
+
+### 4. Check sharing on the Mac
+
+On the Mac, run these commands from the extracted folder or repository root in Terminal.
+
+```sh
+./scripts/macos/diagnose.sh
+./scripts/macos/sharing.sh --open
+```
+
+In Internet Sharing, choose Wi-Fi as the source and enable the public Ethernet Adapter identified by the helper. [Mac setup](docs/setup.md#4-share-wi-fi-on-the-mac) explains how to check the destination. Port names and gateway addresses vary.
+
+### 5. Start and test the bridge
+
+Open a **regular PowerShell window** on Windows. Enter the dedicated TAP GUID from step 3. Leave this window running. `-Retry` reopens the bridge after a transfer failure.
+
+```powershell
+Set-Location -LiteralPath "$env:USERPROFILE\WinMacBridge" -ErrorAction Stop
+$tap = [guid](Read-Host 'Dedicated TAP interface GUID')
+.\scripts\windows\Start-Bridge.ps1 -TapGuid $tap -Retry
+```
+
+Once the counters increase in both directions and DHCP has assigned an address, test from a **second regular PowerShell window** using the same GUID.
+
+```powershell
+Set-Location -LiteralPath "$env:USERPROFILE\WinMacBridge" -ErrorAction Stop
+$tap = [guid](Read-Host 'Same TAP interface GUID')
+.\scripts\windows\Test-Link.ps1 -TapGuid $tap -Count 100
+```
+
+Look for `HTTPS via TAP verified`. The test checks the Windows route, gateway, ARP, UDP DNS, ICMP and a source-bound HTTPS request. It stops if Windows selects another adapter.
+
+To stop, press Ctrl+C in the bridge window or run this in the second window.
+
+```powershell
+.\scripts\windows\Stop-Bridge.ps1
+```
+
+See [rollback](docs/rollback.md) to remove the registration and restore the original settings.
 
 ## Build from source
 

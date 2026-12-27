@@ -2,11 +2,13 @@
 
 Use a direct data-capable USB-C cable. The Windows PC must be the USB host and the Mac must expose the Apple `05AC:1905` peripheral. This procedure targets Windows 11 x64. There is no custom kernel driver.
 
+For the prebuilt Windows preview, start with the [copyable PowerShell commands](../README.md#windows-setup-commands). The first block downloads and verifies the ZIP. Use this guide for the manual driver choices, TAP adapter and Mac settings.
+
 **Start with read-only checks.** Get the machine owner's approval before changing a driver, registry value, network service or sharing destination. A change to Internet Sharing can disconnect other clients. Keep Secure Boot, Memory Integrity, signature verification, antivirus and firewalls enabled throughout.
 
 ## 1. Capture the baseline
 
-Extract the Windows preview or [build from source](../README.md#build-from-source). Run commands from the directory containing the README. Check downloaded files against the release checksum and review the scripts. Use your normal script execution policy.
+Extract the verified Windows preview or [build from source](../README.md#build-from-source). Run each Windows block from the directory containing the README. For the preview, return to that directory in each new window with `Set-Location -LiteralPath "$env:USERPROFILE\WinMacBridge"`. Review the scripts and use your normal script execution policy.
 
 ```powershell
 .\scripts\windows\Diagnose.ps1
@@ -31,15 +33,21 @@ Note the active public device, any existing network service, Wi-Fi route, sharin
 
 ## 2. Prepare the Windows pair
 
-If authorized, use Microsoft's [inbox WinUSB installation procedure](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/winusb-installation#installing-winusb-by-specifying-the-system-provided-device-class) for **each** of the two public children.
+Once inspection succeeds, open Device Manager from an authorized administrator PowerShell window.
+
+```powershell
+Start-Process devmgmt.msc
+```
+
+Use Microsoft's [inbox WinUSB installation procedure](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/winusb-installation#installing-winusb-by-specifying-the-system-provided-device-class) for **each** of the two public children.
 
 1. In Device Manager use **View → Devices by connection**. Under **Properties → Details → Device instance path**, compare the entire ID to the saved report. Confirm `VID_05AC&PID_1905&MI_00` for control and `VID_05AC&PID_1905&MI_01` for data.
 2. On each selected child use **Update driver → Browse my computer → Let me pick → Universal Serial Bus devices → WinUSB Device** from Microsoft. Leave the composite parent, MI_02, MI_03 and all other devices untouched.
 3. If this option is unavailable, stop. A trusted, appropriately signed interface-specific INF would be required. This project ships no INF, test certificate or signing bypass.
-4. In an authorized administrator PowerShell, preview the interface registration. Supply the original snapshot when prompted.
+4. Return to the administrator window. At the prompt, paste the **folder** printed after `Private rollback snapshot` by the original diagnostics run. The command appends the file name.
 
 ```powershell
-$before = Read-Host 'Full path to original before.json'
+$before = Join-Path (Read-Host 'Original snapshot folder') 'before.json'
 .\scripts\windows\Register-WinUSB.ps1 -Snapshot $before
 ```
 
@@ -66,11 +74,20 @@ Get-NetAdapter | Where-Object InterfaceDescription -Match 'TAP-Windows' |
     Format-Table Name, InterfaceDescription, InterfaceGuid, Status
 ```
 
-Choose a dedicated disconnected adapter with DHCP enabled and MTU 1500. Save its GUID. The launcher checks the driver provider and signed status reported by Windows. If no suitable adapter exists, pause here until one is available.
+Choose a dedicated disconnected adapter with DHCP enabled and MTU 1500. Save its GUID. The launcher checks the driver provider and signed status reported by Windows.
+
+**Optional, only if you need a new adapter.** If the signed TAP-Windows driver and OpenVPN's [tapctl utility](https://community.openvpn.net/Pages/Tapctl) are already installed, you can create a dedicated adapter. Run this once in administrator PowerShell with approval. It creates a persistent device and does not install the driver.
+
+```powershell
+& "$env:ProgramFiles\OpenVPN\bin\tapctl.exe" create --hwid 'root\tap0901' --name 'WinMacBridge'
+Get-NetAdapter -Name 'WinMacBridge' | Format-List Name, InterfaceDescription, InterfaceGuid, Status
+```
+
+If creation fails, check the installed components and adapter list before retrying. Continue only when the dedicated adapter appears.
 
 ## 4. Share Wi-Fi on the Mac
 
-Run `./scripts/macos/sharing.sh --open` to identify the public USB Ethernet port and open Sharing. In [System Settings → General → Sharing → Internet Sharing](https://support.apple.com/guide/mac-help/mchlp1540/mac), record the original settings before editing. With approval, select Wi-Fi as the source and the Ethernet Adapter identified by the helper as the destination. Turn sharing on. The Thunderbolt bridge normally contains different ports. Avoid selecting every destination or any `anpi` device.
+Run `./scripts/macos/sharing.sh --open` to identify the public USB Ethernet port and open Sharing. In [System Settings → General → Sharing → Internet Sharing](https://support.apple.com/guide/mac-help/mchlp1540/mac), record the original settings before editing. With approval, pause sharing if the controls are locked, select Wi-Fi as the source and enable the Ethernet Adapter identified by the helper. Preserve any other intended destinations. Turn sharing back on. Thunderbolt Bridge can stay selected alongside USB, but its gateway may change. Leave private `anpi` devices alone.
 
 If the USB port has no network service and does not appear, first start the bridge below to bring its link up and check again. If needed and approved, use **Network → … → Add Service** to create a service on just that Ethernet Adapter. Name it `WinMacBridge USB` and record that it was created. Retry Internet Sharing. If macOS still hides the port, the native sharing path remains blocked. Avoid modifying PF, adding manual bridge members or assigning a guessed subnet.
 
@@ -82,14 +99,14 @@ In a standard PowerShell window, enter
 
 ```powershell
 $tap = [guid](Read-Host 'Dedicated TAP interface GUID')
-.\scripts\windows\Start-Bridge.ps1 -TapGuid $tap
+.\scripts\windows\Start-Bridge.ps1 -TapGuid $tap -Retry
 ```
 
 The bridge runs in the foreground. Connecting TAP may allow DHCP to add a default route. The project never edits route metrics or disables adapters. Once both directions increment, run in a second window
 
 ```powershell
 $tap = [guid](Read-Host 'Same TAP interface GUID')
-.\scripts\windows\Test-Link.ps1 -TapGuid $tap
+.\scripts\windows\Test-Link.ps1 -TapGuid $tap -Count 100
 ```
 
-Follow the [validation checklist](validation.md) before relying on this connection. Stop with Ctrl+C or `.\scripts\windows\Stop-Bridge.ps1` in the same login session. To test reconnects, start again with `-Retry`. See [rollback](rollback.md) for removal.
+Follow the [validation checklist](validation.md) before relying on this connection. Stop with Ctrl+C or `.\scripts\windows\Stop-Bridge.ps1` in the same login session. Omit `-Retry` to exit on the first failure. See [rollback](rollback.md) for removal.
