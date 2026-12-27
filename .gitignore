@@ -1,0 +1,9 @@
+.local/
+build*/
+out/
+dist/
+reports/
+*.user
+*.log
+.vs/
+.DS_Store
