@@ -12,7 +12,7 @@ jobs:
           persist-credentials: false
       - run: cmake -S . -B build -A x64
       - run: cmake --build build --config Release --parallel
-      - run: ctest --test-dir build -C Release --output-on-failure
+      - run: ctest --test-dir build -C Release --verbose
       - run: ./tests/scripts.ps1
         shell: powershell
       - run: ./tests/windows-smoke.ps1

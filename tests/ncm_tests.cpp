@@ -1,17 +1,19 @@
 #include "ncm.hpp"
 
 #include <algorithm>
+#include <array>
 #include <iostream>
 #include <random>
+#include <source_location>
 #include <stdexcept>
 #include <string>
 
 using namespace ncm;
 
 static unsigned checks;
-static void check(bool result) {
+static void check(bool result, std::source_location where = std::source_location::current()) {
     ++checks;
-    if (!result) throw std::runtime_error("Check failed: " + std::to_string(checks));
+    if (!result) throw std::runtime_error("Protocol check failed at line " + std::to_string(where.line()));
 }
 template<class F> void reject(F fn) {
     try { fn(); }
@@ -52,6 +54,10 @@ static void parameters() {
     Buffer p{28,0,3,0,252,127,0,0,4,0,0,0,4,0,0,0,252,127,0,0,4,0,0,0,4,0,0,2};
     auto limits = negotiate(p);
     check(limits.rx == 32764 && limits.tx == 32764 && limits.dual_format && !limits.resize_rx);
+    check(limits.out_datagrams == 512);
+    p[27] = 0;
+    p[26] = 3;
+    check(negotiate(p).out_datagrams == 3);
     p[6] = 1;
     check(negotiate(p).resize_rx);
     for (auto i : {0, 2, 20, 24}) {
@@ -117,9 +123,66 @@ static void packets() {
     }
 }
 
+static void batches() {
+    std::array<Buffer, max_batch + 3> saved;
+    std::array<View, max_batch + 3> views;
+    Buffer block(65535, 0xff);
+    Decoder decoder;
+    Limits p{32764,32764,4,0,4,false,false,0};
+    for (unsigned i = 0; i < saved.size(); ++i) {
+        saved[i].assign(max_frame, Byte(8 + i));
+        views[i] = saved[i];
+    }
+    check(encode_batch(block, views, p, 512, 65535) == max_batch);
+    check(block[6] == 255 && block[7] == 255);
+    p.out_datagrams = 3;
+    check(encode_batch(block, views, p, 512, 0) == 3);
+    p.tx = 2048;
+    check(encode_batch(block, views, p, 512, 1) == 1);
+    reject([&]{ encode_batch(block, {}, p, 512, 2); });
+    reject([&]{ encode_batch(block, views, p, 0, 3); });
+    p.alignment = 2048;
+    reject([&]{ encode_batch(block, views, p, 512, 4); });
+    p.alignment = 4;
+    p.out_datagrams = 2;
+    views[0] = views[0].first(66);
+    views[1] = views[1].first(410);
+    check(encode_batch(block, views, p, 512, 5) == 2);
+    check(block.size() == 513 && !block.back() && !block[100] && !block[101]);
+    block[24] = block[20]; // second pointer now aliases the first frame
+    reject([&]{ decoder.parse(block, p.rx); });
+
+    std::mt19937 gen(190503);
+    for (unsigned i = 0; i < 5000; ++i) {
+        p.tx = 2048u + unsigned(gen() % 63488);
+        p.alignment = 4u << (gen() % 6);
+        p.divisor = 4u << (gen() % 6);
+        p.remainder = unsigned(gen() % p.divisor);
+        p.out_datagrams = unsigned(gen() % 21);
+        for (std::size_t j = 0; j < views.size(); ++j)
+            views[j] = View(saved[j]).first(14 + gen() % 1501);
+        auto remaining = std::span<const View>(views);
+        while (!remaining.empty()) {
+            unsigned n = encode_batch(block, remaining, p, 512, std::uint16_t(i));
+            check(n && n <= max_batch && n <= remaining.size());
+            check(!p.out_datagrams || n <= p.out_datagrams);
+            check(block.size() <= p.tx && (block.size() == p.tx || block.size() % 512));
+            check((block[10] + 256 * block[11]) % p.alignment == 0);
+            auto received = decoder.parse(block, p.tx);
+            check(received.size() == n);
+            for (unsigned k = 0; k < n; ++k) {
+                check(std::ranges::equal(remaining[k], received[k]));
+                check((received[k].data() - block.data() + 14) % p.divisor == p.remainder);
+            }
+            remaining = remaining.subspan(n);
+        }
+    }
+}
+
 int main() {
     descriptors();
     parameters();
     packets();
+    batches();
     std::cout << checks << " protocol checks passed\n";
 }

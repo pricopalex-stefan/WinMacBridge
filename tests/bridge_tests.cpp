@@ -16,10 +16,10 @@ void check(bool ok) {
 // The bridge still uses real OVERLAPPED completion events and cancellation.
 struct Channel {
     Handle server, client;
-    explicit Channel(std::string name)
+    explicit Channel(std::string name, DWORD capacity = 65536)
         : server(CreateNamedPipeA(name.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED |
                                   FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE |
-                                  PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 65536, 65536, 0, nullptr)),
+                                  PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, capacity, 65536, 0, nullptr)),
           client(CreateFileA(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr)) {
         DWORD mode = PIPE_READMODE_MESSAGE;
         require(SetNamedPipeHandleState(client, &mode, nullptr, nullptr), "Pipe mode");
@@ -36,6 +36,11 @@ struct Channel {
         buffer.resize(bytes);
         return buffer;
     }
+    bool has_output() {
+        DWORD available{};
+        require(PeekNamedPipe(client, nullptr, 0, nullptr, &available, nullptr), "Check pending output");
+        return available != 0;
+    }
 };
 
 BOOL WINAPI read_bulk(WINUSB_INTERFACE_HANDLE h, UCHAR pipe, PUCHAR buf, ULONG len, PULONG, LPOVERLAPPED ov) {
@@ -46,6 +51,15 @@ BOOL WINAPI read_bulk(WINUSB_INTERFACE_HANDLE h, UCHAR pipe, PUCHAR buf, ULONG l
 BOOL WINAPI write_bulk(WINUSB_INTERFACE_HANDLE h, UCHAR pipe, PUCHAR buf, ULONG len, PULONG, LPOVERLAPPED ov) {
     check(pipe == 4);
     return WriteFile(h, buf, len, nullptr, ov);
+}
+
+void wait_for_counts(const Stats& stats, unsigned frames) {
+    // The test client may read the last frame before the worker records it.
+    for (unsigned attempt = 0; attempt < 1000; ++attempt) {
+        if (stats.rx == frames && stats.tx == frames) return;
+        Sleep(1);
+    }
+    throw std::runtime_error("Worker did not account for the last frame");
 }
 
 void exercise(bool disconnect) {
@@ -76,6 +90,7 @@ void exercise(bool disconnect) {
             check(response[6] == i && frames.size() == 1 &&
                   std::equal(from_pc.begin(), from_pc.end(), frames[0].begin(), frames[0].end()));
         }
+        wait_for_counts(stats, 128);
         if (disconnect) require(DisconnectNamedPipe(bulk.server), "Simulated unplug");
         else SetEvent(stop);
         bool failed = false;
@@ -137,13 +152,44 @@ void burst(unsigned device_limit) {
             }
             if (!round) check(sequence == (max_batch + device_limit - 1) / device_limit);
         }
+        const unsigned total = rounds * max_batch;
+        wait_for_counts(stats, total);
         SetEvent(stop);
         pump.get();
-        const unsigned total = rounds * max_batch;
         check(stats.tx == total && stats.rx == total && stats.out_blocks == sequence);
         check(stats.rx_bytes == total * 1514 && stats.tx_bytes == total * 1514);
         std::cout << total << " frames per direction, OUT limit " << device_limit
                   << ", USB writes " << sequence << '\n';
+    } catch (...) {
+        SetEvent(stop);
+        throw;
+    }
+}
+
+void stop_under_load() {
+    const auto name = "\\\\.\\pipe\\WinMacBridge-busy-" + std::to_string(GetCurrentProcessId());
+    Channel bulk(name + "-bulk", 4096), tap(name + "-tap", 4096);
+    Handle stop(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+    Link link{};
+    link.in = 0x85;
+    link.out = 4;
+    link.in_packet = link.out_packet = 512;
+    Limits p{32764,32764,4,0,4,false,false,1};
+    const BulkPort usb{bulk.server, bulk.server, link, p, read_bulk, write_bulk};
+    Stats stats;
+    Buffer block, frame(max_frame, 7);
+    encode(block, frame, p, 512, 0);
+    for (unsigned i = 0; i < 32; ++i) {
+        bulk.send(block);
+        tap.send(frame);
+    }
+    // Leave both output pipes unread, forcing outstanding writes at stop.
+    auto pump = std::async(std::launch::async, [&]{ forward_frames(usb, tap.server, stop, stats); });
+    try {
+        for (unsigned i = 0; i < 500 && (!bulk.has_output() || !tap.has_output()); ++i) Sleep(1);
+        check(bulk.has_output() && tap.has_output());
+        SetEvent(stop);
+        pump.get();
     } catch (...) {
         SetEvent(stop);
         throw;
@@ -157,6 +203,7 @@ int main() try {
     burst(1);
     burst(3);
     burst(max_batch);
+    stop_under_load();
     std::cout << "Bidirectional forwarding, rejection, disconnect and restart passed\n";
     return 0;
 } catch (const std::exception& e) {
