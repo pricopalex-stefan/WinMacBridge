@@ -75,12 +75,12 @@ static void packets() {
     ntb[73] = 8;
     auto frames = decode(ntb, 74);
     check(frames.size() == 2 && frames[0][13] == 6 && frames[1][13] == 8);
-    for (auto [i, v] : std::vector<std::pair<int, Byte>>{
+    for (auto [i, v] : std::vector<std::pair<int, int>>{
         {0,0},{4,11},{8,75},{8,73},{10,0},{10,13},{15,'1'},{16,15},{16,48},
         {18,12},{20,16},{20,40},{22,0},{24,1},{50,12},{52,28},{54,15},{56,60}
     }) {
         auto bad = ntb;
-        bad[i] = v;
+        bad[i] = Byte(v);
         reject([&]{ decode(bad, 74); });
     }
     reject([&]{ decode(ntb, 73); });

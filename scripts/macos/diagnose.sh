@@ -30,8 +30,17 @@ ioreg -r -c IOUSBDeviceController -l -w0 -d1 | awk '
   print ""
 }
 /"CurrentState" = .*"ConnectionSpeedDescription"/ {
-  for(i=1;i<=NF;i++) if ($i ~ /"DeviceState"|"SelectedConfiguration"|"ConnectionSpeedDescription"|"SoftwareLinkState"/) print " ",$i
+  for(i=1;i<=NF;i++) if ($i ~ /"DeviceState"|"SelectedConfiguration"|"ConnectionSpeedDescription"|"SoftwareLinkState"/) {sub(/}$/,"",$i); print " ",$i}
 }' FS=','
+nat=/Library/Preferences/SystemConfiguration/com.apple.nat.plist
+if [ -r "$nat" ]; then
+  for key in Enabled PrimaryInterface.Device SharingDevices; do
+    format=raw
+    if [ "$key" = SharingDevices ]; then format=json; fi
+    value=$(plutil -extract "NAT.$key" "$format" -o - "$nat" 2>/dev/null || true)
+    [ -z "$value" ] || printf 'Internet Sharing %s %s\n' "$key" "$value"
+  done
+fi
 if [ -z "$ports" ]; then echo 'No public Apple NCM functions found.'; exit 1; fi
 echo "$ports" | while read -r dev configured; do
   printf '%s USB configured=%s\n' "$dev" "$configured"

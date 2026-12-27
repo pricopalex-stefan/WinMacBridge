@@ -7,7 +7,7 @@ port=$(networksetup -listallhardwareports | awk -v dev="$dev" '
   /^Hardware Port:/ {sub(/^Hardware Port: /,""); name=$0}
   $1=="Device:" && $2==dev {print name; exit}')
 [ -n "$port" ] || { echo "No hardware port for $dev" >&2; exit 1; }
-echo "Public USB Ethernet destination: $port ($dev)."
+echo "Public USB Ethernet destination: $port."
 echo 'In General > Sharing > Internet Sharing, record existing settings first.'
 echo 'Choose Wi-Fi as source and only the identified destination. Leave private interfaces alone.'
 echo 'If absent, see docs/setup.md. Restore previous sharing settings to undo.'

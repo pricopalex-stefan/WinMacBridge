@@ -13,6 +13,10 @@ jobs:
       - run: cmake -S . -B build -A x64
       - run: cmake --build build --config Release --parallel
       - run: ctest --test-dir build -C Release --output-on-failure
+      - run: ./tests/scripts.ps1
+        shell: powershell
+      - run: ./tests/windows-smoke.ps1
+        shell: powershell
       - run: build/Release/ncm_bench.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
