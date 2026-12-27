@@ -20,7 +20,6 @@ constexpr wchar_t state_path[] = L"SOFTWARE\\WinMacBridge\\Setup";
 constexpr wchar_t registration[] = L"{1867A0D2-F9B0-490A-B838-A5259C03C73E}\0";
 constexpr wchar_t tap_hardware[] = L"root\\tap0901\0";
 constexpr GUID network_class{0x4d36e972,0xe325,0x11ce,{0xbf,0xc1,0x08,0x00,0x2b,0xe1,0x03,0x18}};
-constexpr GUID usb_device_class{0x88bae032,0x5a81,0x49f0,{0xbc,0x3d,0xa4,0xff,0x13,0x82,0x16,0xd6}};
 using DeviceSet = std::unique_ptr<void, decltype(&SetupDiDestroyDeviceInfoList)>;
 using Key = std::unique_ptr<std::remove_pointer_t<HKEY>, decltype(&RegCloseKey)>;
 
@@ -62,10 +61,10 @@ DeviceSet list(HDEVINFO raw) {
     return {raw, SetupDiDestroyDeviceInfoList};
 }
 
-SP_DEVINFO_DATA open_node(HDEVINFO set, const wstring& id) {
+SP_DEVINFO_DATA open_node(HDEVINFO set, const wstring& id, DWORD flags = 0) {
     SP_DEVINFO_DATA d{};
     d.cbSize = sizeof(d);
-    require(SetupDiOpenDeviceInfoW(set, id.c_str(), nullptr, 0, &d), "Reopen selected device");
+    require(SetupDiOpenDeviceInfoW(set, id.c_str(), nullptr, flags, &d), "Reopen selected device");
     return d;
 }
 
@@ -149,11 +148,21 @@ SP_DRVINFO_DATA_W select_driver(HDEVINFO set, SP_DEVINFO_DATA* dev, const wstrin
         std::wcout << L"Driver candidate " << detail->InfFileName << L" / " << driver.ProviderName
                    << L" / " << detail->HardwareID << L" / " << detail->SectionName << std::endl;
         if (upper(detail->InfFileName) != upper(inf)) continue;
-        if (!dev && (upper(detail->HardwareID) != L"USB\\MS_COMP_WINUSB" ||
+        if (!dev && (upper(detail->SectionName) != L"WINUSB" ||
+                     upper(detail->HardwareID) != L"USB\\MS_COMP_WINUSB" ||
                      upper(driver.ProviderName) != L"MICROSOFT")) continue;
         return driver;
     }
     throw std::runtime_error("No matching signed driver choice. See the manual setup guide.");
+}
+
+DeviceSet winusb_list() {
+    // Both unclassified and Net children must be able to join this set.
+    // Inherit the signed class driver list when opening a specific child.
+    auto set = list(SetupDiCreateDeviceInfoList(nullptr, nullptr));
+    auto driver = select_driver(set.get(), nullptr, windows_inf(L"winusb.inf"));
+    require(SetupDiSetSelectedDriverW(set.get(), nullptr, &driver), "Select Microsoft WinUSB");
+    return set;
 }
 
 bool registered(HKEY key) {
@@ -191,9 +200,11 @@ void restart(HDEVINFO set, SP_DEVINFO_DATA& d) {
 
 void bind(const Child& child) {
     if (child.service != L"WINUSB") {
-        auto set = list(SetupDiCreateDeviceInfoList(nullptr, nullptr));
-        auto d = open_node(set.get(), child.id);
-        auto driver = select_driver(set.get(), nullptr, windows_inf(L"winusb.inf"));
+        auto set = winusb_list();
+        auto d = open_node(set.get(), child.id, DIOD_INHERIT_CLASSDRVS);
+        SP_DRVINFO_DATA_W driver{};
+        driver.cbSize = sizeof(driver);
+        require(SetupDiGetSelectedDriverW(set.get(), &d, &driver), "Confirm WinUSB choice for USB child");
         BOOL reboot{};
         require(DiInstallDevice(nullptr, set.get(), &d, &driver, 0, &reboot), "Select inbox WinUSB");
         if (reboot) throw std::runtime_error("Windows requested a restart. Restart and reopen WinMacBridge.");
@@ -273,8 +284,7 @@ wstring tap_id(HKEY record) {
 } // namespace
 
 void check_inbox_driver() {
-    auto set = list(SetupDiCreateDeviceInfoList(&usb_device_class, nullptr));
-    select_driver(set.get(), nullptr, windows_inf(L"winusb.inf"));
+    winusb_list();
     std::cout << "Found Microsoft WinUSB in the local Windows driver list.\n";
 }
 
