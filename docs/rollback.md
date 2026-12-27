@@ -2,6 +2,20 @@
 
 Keep the original Windows snapshot and Mac sharing settings until verification is complete. Obtain authorization before changing system settings. Undo only the steps you actually performed.
 
+## Guided setup
+
+Stop WinMacBridge with **Ctrl+C**. Reconnect the original Mac on the same USB ports and wait for enumeration. Open Terminal in the folder containing the Preview 2 executable. Run the following command and review the two USB IDs before confirming.
+
+```powershell
+.\WinMacBridge.exe --undo
+```
+
+Undo uses the original device identities, driver choices and dedicated adapter identity saved under `HKLM\SOFTWARE\WinMacBridge\Setup`. It removes the bridge's registration where added, attempts to restore the previous WinUSB, UsbNcm or unbound state, and removes only the dedicated TAP device. It leaves the signed TAP package in the Windows driver store. Reconnect if requested. Original errors such as Codes 10 and 28 can return.
+
+If the USB or TAP identity has changed, stop and check the recorded IDs before making further changes. The registry record is private. Keep it until restoration succeeds. If automated restoration fails, use the saved original choices with the device-specific recovery steps below. The PowerShell snapshot scripts apply only to manual setup. Restore the Mac's previous sharing settings separately if desired.
+
+## Manual setup
+
 1. Stop the foreground process with Ctrl+C or `.\scripts\windows\Stop-Bridge.ps1`. Wait for it to exit. Normal shutdown cancels outstanding transfers, clears TAP media and requests the idle USB alternate. If the cable was pulled, reconnect to the original ports before changing registrations.
 2. Restore the Mac's saved Internet Sharing source, destinations and on/off state. If you created the optional `WinMacBridge USB` network service, remove only that service after taking it out of Sharing. Rerun `./scripts/macos/diagnose.sh`. The supplied Mac scripts never edit network settings.
 3. If you registered the WinUSB GUID, undo it while both children still use WinUSB. Use the original private snapshot. Preview first, then confirm the second command from an authorized elevated console.

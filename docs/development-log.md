@@ -26,3 +26,11 @@
 ### Still open
 
 The target Windows computer was outside the available shell. The reported inbox driver failures and device IDs are starting evidence. Full descriptors, inbox WinUSB availability for both children, class requests, real RX/TX, TAP media, DHCP, ARP, bidirectional ping, NAT, DNS, HTTPS, TCP/UDP performance, game traffic, jitter and cable recovery remain unverified. Follow the [hardware checklist](validation.md).
+
+## Preview 2 — guided Windows setup
+
+- Confirmed that macOS Internet Sharing was enabled with Wi-Fi as source, both the public USB Ethernet port and Thunderbolt Bridge selected, and the USB port in the sharing bridge. The USB link was suspended. No Windows lease or traffic was confirmed.
+- Added first-run confirmation, scoped inbox WinUSB selection, registration, a dedicated TAP-Windows adapter, a local rollback record and `--undo`. The app accepts an offline driver ZIP and reports gateway and route selection while forwarding.
+- The initial Windows driver lookup returned no matching candidate. Including excluded models in single-INF enumeration and validating the Microsoft provider, model and section resolved discovery on the test runner. The app selects the verified entry in a shared list before opening each child with that list.
+- [Windows and Linux checks](https://github.com/pricopalex-stefan/WinMacBridge/actions/runs/52123097461) passed. Windows confirmed inbox WinUSB discovery, valid OpenVPN archive and catalog checks, rejection of a corrupt offline ZIP, simulated forwarding and exits without hardware. The portable tests exercised device selection policy, including refusal of working UsbNcm, an unexpected INF, private interfaces and mismatched parents.
+- No drivers were installed during these checks. Driver installation, rollback, access to the actual devices and end-to-end Internet service still need a Windows PC connected to the Mac.

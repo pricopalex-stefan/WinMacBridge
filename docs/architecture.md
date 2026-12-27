@@ -14,6 +14,10 @@ macOS Internet Sharing         DHCP, forwarding, NAT
 Internet
 ```
 
+## Guided Windows setup
+
+Launching the program without arguments runs `--connect`. First use starts an elevated setup process after identifying the public pair. It checks hub descriptors and the Microsoft WinUSB model, then asks for confirmation. Setup records the original choices and uses SetupAPI to select the inbox WinUSB driver on the two individual children. The TAP package comes from the official OpenVPN release or the same ZIP supplied locally. The installer checks pinned hashes and catalog trust before staging the driver. It records the new TAP adapter's device instance and network GUID. Later launches check these identities before forwarding. See [setup](setup.md#guided-setup) and [rollback](rollback.md#guided-setup).
+
 ## USB selection
 
 The hub inspector queries each hub's connection metadata. Only `05AC:1905` gets configuration descriptor requests. The [Windows hub IOCTL](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/usbioctl/ni-usbioctl-ioctl_usb_get_descriptor_from_node_connection) works independently of the function driver. It reads a configuration header first, then the declared length. It reports interface classes, alternates, pipe addresses and maximum packet sizes. Descriptor index zero is supported on single-configuration targets.
@@ -32,4 +36,4 @@ Receive expects one NTB per transfer, supports multiple frames and chained NDPs,
 
 Two workers service the two directions concurrently. Each uses one outstanding overlapped operation at a time, with blocking event waits, bounded writes and no batching timer. This bounds queueing in the process. It may limit peak throughput. The Windows scheduler, USB controller, Wi-Fi, router, NAT and remote server all affect gaming latency. No gaming performance target has been measured.
 
-A stop event or worker failure signals cancellation. Each worker drains its own pending I/O before its buffer is freed. The main thread joins both workers before closing TAP and returning the USB data interface to idle. With `--retry`, a failed session closes and tries discovery again every three seconds. A stalled link with no completed transfers may need a manual restart. There is no persistent service, driver replacement, route editing or automatic fallback to another interface.
+A stop event or worker failure signals cancellation. Each worker drains its own pending I/O before its buffer is freed. The main thread joins both workers before closing TAP and returning the USB data interface to idle. With `--retry`, a failed session closes and tries discovery again every three seconds. Guided mode retries after a running session drops. It rechecks the saved pair on reconnect. A stalled link with no completed transfers may need a manual restart. The bridge installs no persistent application service and never edits routes. DHCP and Windows route selection determine whether Internet traffic uses the adapter.

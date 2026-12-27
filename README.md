@@ -11,7 +11,26 @@ Use a Mac's Wi-Fi connection from a Windows 11 PC over one USB-C data cable. Win
 Windows apps ↔ TAP-Windows ↔ WinMacBridge ↔ USB-C ↔ Mac Internet Sharing ↔ Wi-Fi
 ```
 
+## Quick start for Windows 11 x64
+
+**[Download WinMacBridge.exe](https://github.com/pricopalex-stefan/WinMacBridge/releases/download/v0.1.0-preview.2/WinMacBridge.exe)** · [Release notes and checksum](https://github.com/pricopalex-stefan/WinMacBridge/releases/tag/v0.1.0-preview.2)
+
+1. Connect the Mac with a USB-C data cable. On the Mac, [share Wi-Fi to the USB Ethernet port](docs/setup.md#4-share-wi-fi-on-the-mac).
+2. On the PC, double-click **WinMacBridge.exe**. Review the administrator and driver prompts. Approve only if you want to bind Microsoft WinUSB to the two public USB interfaces and install a dedicated signed TAP-Windows adapter.
+3. Leave the window open. Reconnect to the same ports if prompted. Press **Ctrl+C** to stop. Double-click the same file to reconnect later.
+
+No PowerShell, Device Manager or adapter GUID is needed for guided setup. The status line reports DHCP and Windows route selection. Actual Internet access still needs a live test.
+
+**PC offline?** Place the [official OpenVPN driver ZIP](https://github.com/OpenVPN/tap-windows6/releases/download/9.27.0/dist.win10.zip) beside the EXE as `dist.win10.zip`. Leave it zipped. Otherwise the app fetches the same package on first setup.
+
+The preview EXE is unsigned. Keep Windows security protections enabled. Read [what changes](docs/setup.md#guided-setup) and [how to undo it](docs/rollback.md#guided-setup) before approving.
+
 ## Windows setup commands
+
+<details>
+<summary>Optional manual setup with the Preview 1 ZIP and PowerShell</summary>
+
+Skip this section when using the guided executable.
 
 Connect the Mac directly to the Windows 11 x64 PC with a USB-C data cable. Run **one block at a time**. Stop on any error. The first two steps leave drivers and network settings unchanged.
 
@@ -93,7 +112,7 @@ The probe must print NTB16 limits. Copy the GUID of a dedicated, disconnected, s
 
 ### 4. Check sharing on the Mac
 
-On the Mac, run these commands from the extracted folder or repository root in Terminal.
+On the Mac, open the repository folder in Finder, right-click the folder and choose **Services → New Terminal at Folder**. Run the following commands there. If Terminal opens in your home folder, type `cd ` with a trailing space, drag the project folder into Terminal and press Return first.
 
 ```sh
 ./scripts/macos/diagnose.sh
@@ -129,6 +148,8 @@ To stop, press Ctrl+C in the bridge window or run this in the second window.
 ```
 
 See [rollback](docs/rollback.md) to remove the registration and restore the original settings.
+
+</details>
 
 ## Build from source
 

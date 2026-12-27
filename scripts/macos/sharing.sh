@@ -9,7 +9,7 @@ port=$(networksetup -listallhardwareports | awk -v dev="$dev" '
 [ -n "$port" ] || { echo "No hardware port for $dev" >&2; exit 1; }
 echo "Public USB Ethernet destination: $port."
 echo 'In General > Sharing > Internet Sharing, record existing settings first.'
-echo 'Choose Wi-Fi as source and only the identified destination. Leave private interfaces alone.'
+echo 'Choose Wi-Fi as source, add the identified port and keep other intended destinations. Leave private interfaces alone.'
 echo 'If absent, see docs/setup.md. Restore previous sharing settings to undo.'
 case "$#" in
   0) ;;
